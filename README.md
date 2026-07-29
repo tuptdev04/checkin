@@ -67,6 +67,9 @@ Các lệnh Telegram:
 - `/checkout`: tạo nút xác nhận check-out ngay.
 - `/help`: xem hướng dẫn.
 
+Bot đồng thời gửi một bàn phím Telegram cố định với ba nút **Check-in**,
+**Check-out** và **Trạng thái**, nên không bắt buộc phải gõ slash command.
+
 Lịch mặc định:
 
 - Thứ 2–Thứ 6.

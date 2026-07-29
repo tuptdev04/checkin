@@ -1,8 +1,14 @@
 import fs from "node:fs/promises";
 import { chromium } from "playwright";
 
-const CONTROL_SELECTOR =
+const CHECK_IN_CONTROL_SELECTOR =
   'a[data-act="ajax-request"][data-action-url$="/attendance/log_time"]';
+const CHECK_OUT_CONTROL_SELECTOR =
+  'a[data-act="ajax-modal"][data-action-url$="/attendance/note_modal_form"]';
+const CONTROL_SELECTOR =
+  `${CHECK_IN_CONTROL_SELECTOR}, ${CHECK_OUT_CONTROL_SELECTOR}`;
+const CHECK_OUT_FORM_SELECTOR =
+  '#ajaxModal form[action$="/attendance/log_time/0"]';
 
 export function statusFromControlText(text) {
   const normalized = text.trim().toLocaleLowerCase("vi");
@@ -14,6 +20,12 @@ export function statusFromControlText(text) {
     return "checked_in";
   }
   return "unknown";
+}
+
+export function controlSelectorForAction(action) {
+  if (action === "check_in") return CHECK_IN_CONTROL_SELECTOR;
+  if (action === "check_out") return CHECK_OUT_CONTROL_SELECTOR;
+  throw new Error(`Thao tác chấm công không hợp lệ: ${action}`);
 }
 
 export class AttendanceClient {
@@ -55,17 +67,36 @@ export class AttendanceClient {
         throw new Error(`Không xác định được trạng thái ZSME hiện tại (${before}).`);
       }
 
-      const control = page.locator(CONTROL_SELECTOR);
+      const controlSelector = controlSelectorForAction(action);
+      const control = page.locator(controlSelector);
       if ((await control.count()) !== 1) {
         throw new Error("Không tìm thấy duy nhất một nút chấm công trên ZSME.");
       }
 
-      const responsePromise = page.waitForResponse(
-        (response) =>
-          response.url().includes("/attendance/log_time"),
-        { timeout: 15_000 }
-      );
-      await control.click();
+      let responsePromise;
+      if (action === "check_out") {
+        await control.click();
+        const form = page.locator(CHECK_OUT_FORM_SELECTOR);
+        await form.waitFor({ state: "visible", timeout: 10_000 });
+        if ((await form.count()) !== 1) {
+          throw new Error("Không tìm thấy form xác nhận checkout của ZSME.");
+        }
+        const submit = form.getByRole("button", { name: "Lưu", exact: true });
+        if ((await submit.count()) !== 1) {
+          throw new Error("Không tìm thấy nút Lưu trong form checkout.");
+        }
+        responsePromise = page.waitForResponse(
+          (response) => response.url().includes("/attendance/log_time"),
+          { timeout: 15_000 }
+        );
+        await submit.click();
+      } else {
+        responsePromise = page.waitForResponse(
+          (response) => response.url().includes("/attendance/log_time"),
+          { timeout: 15_000 }
+        );
+        await control.click();
+      }
 
       let response;
       try {
@@ -78,7 +109,16 @@ export class AttendanceClient {
         throw new Error(`ZSME trả về HTTP ${response.status()} khi chấm công.`);
       }
 
-      await page.waitForTimeout(800);
+      const expectedControl =
+        expectedAfter === "checked_in"
+          ? page.locator(CHECK_OUT_CONTROL_SELECTOR)
+          : page.locator(CHECK_IN_CONTROL_SELECTOR);
+      try {
+        await expectedControl.waitFor({ state: "visible", timeout: 10_000 });
+      } catch {
+        // Reload bên dưới sẽ phân biệt UI tải chậm với thao tác thực sự thất bại.
+      }
+
       let after = await this.readStatus(page);
       if (after !== expectedAfter) {
         await page.reload({ waitUntil: "domcontentloaded" });
@@ -110,6 +150,7 @@ export class AttendanceClient {
     await fs.mkdir(this.config.profileDir, { recursive: true, mode: 0o700 });
     this.context = await chromium.launchPersistentContext(this.config.profileDir, {
       headless: this.config.headless,
+      executablePath: this.config.executablePath,
       locale: "vi-VN",
       timezoneId: "Asia/Ho_Chi_Minh",
       viewport: { width: 1280, height: 900 }
@@ -151,6 +192,12 @@ export class AttendanceClient {
 
   async readStatus(page) {
     const control = page.locator(CONTROL_SELECTOR);
+    try {
+      await control.waitFor({ state: "visible", timeout: 10_000 });
+    } catch {
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await control.waitFor({ state: "visible", timeout: 10_000 });
+    }
     if ((await control.count()) !== 1) {
       throw new Error("Không đọc được nút chấm công trên dashboard ZSME.");
     }

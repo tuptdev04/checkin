@@ -1,4 +1,8 @@
+import fs from "node:fs";
 import path from "node:path";
+
+const MAC_CHROME_PATH =
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
 function required(env, name) {
   const value = env[name]?.trim();
@@ -47,6 +51,12 @@ function parseWorkDays(value) {
 
 export function loadConfig(env = process.env, cwd = process.cwd()) {
   const dataDir = path.resolve(cwd, env.DATA_DIR?.trim() || ".data");
+  const configuredBrowserPath = optional(env, "BROWSER_EXECUTABLE_PATH");
+  const browserExecutablePath =
+    configuredBrowserPath ||
+    (process.platform === "darwin" && fs.existsSync(MAC_CHROME_PATH)
+      ? MAC_CHROME_PATH
+      : undefined);
 
   return {
     telegram: {
@@ -58,6 +68,7 @@ export function loadConfig(env = process.env, cwd = process.cwd()) {
       email: optional(env, "ZSME_EMAIL"),
       password: optional(env, "ZSME_PASSWORD"),
       profileDir: path.join(dataDir, "browser-profile"),
+      executablePath: browserExecutablePath,
       headless: (env.HEADLESS?.trim() || "true").toLowerCase() !== "false"
     },
     schedule: {

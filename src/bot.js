@@ -6,6 +6,33 @@ const ACTION_LABELS = {
   check_out: "check-out"
 };
 
+export const MAIN_KEYBOARD = {
+  keyboard: [
+    [{ text: "✅ Check-in" }, { text: "🏁 Check-out" }],
+    [{ text: "📊 Trạng thái" }]
+  ],
+  resize_keyboard: true,
+  is_persistent: true,
+  input_field_placeholder: "Chọn thao tác chấm công"
+};
+
+export function commandFromMessageText(text = "") {
+  const firstToken = text.trim().split(/\s+/, 1)[0].split("@", 1)[0];
+  if (firstToken === "/checkin" || text.trim() === "✅ Check-in") {
+    return "check_in";
+  }
+  if (firstToken === "/checkout" || text.trim() === "🏁 Check-out") {
+    return "check_out";
+  }
+  if (firstToken === "/status" || text.trim() === "📊 Trạng thái") {
+    return "status";
+  }
+  if (firstToken === "/start" || firstToken === "/help") {
+    return "help";
+  }
+  return undefined;
+}
+
 function statusText(status) {
   if (status === "checked_in") return "đang làm việc";
   if (status === "checked_out") return "đang nghỉ làm";
@@ -31,7 +58,8 @@ export class AttendanceBot {
     await this.telegram.call("deleteWebhook", { drop_pending_updates: false });
     await this.telegram.sendMessage(
       this.config.telegram.chatId,
-      "🤖 Bot chấm công ZSME đã khởi động.\nDùng /status để kiểm tra trạng thái."
+      "🤖 Bot chấm công ZSME đã khởi động.\nChọn một nút bên dưới để thao tác.",
+      MAIN_KEYBOARD
     );
     await this.scheduler.start();
     await this.poll();
@@ -69,14 +97,14 @@ export class AttendanceBot {
       return;
     }
 
-    const command = message.text?.trim().split(/\s+/, 1)[0].split("@", 1)[0];
-    if (command === "/checkin") {
+    const command = commandFromMessageText(message.text);
+    if (command === "check_in") {
       await this.sendConfirmation("check_in", false);
-    } else if (command === "/checkout") {
+    } else if (command === "check_out") {
       await this.sendConfirmation("check_out", false);
-    } else if (command === "/status") {
+    } else if (command === "status") {
       await this.sendStatus();
-    } else if (command === "/start" || command === "/help") {
+    } else if (command === "help") {
       await this.sendHelp();
     }
   }
@@ -91,7 +119,8 @@ export class AttendanceBot {
         "/checkout – yêu cầu nút xác nhận check-out",
         "",
         "Bot chỉ thao tác ZSME sau khi bạn bấm xác nhận."
-      ].join("\n")
+      ].join("\n"),
+      MAIN_KEYBOARD
     );
   }
 

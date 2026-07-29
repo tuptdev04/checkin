@@ -15,6 +15,7 @@ const config = loadConfig(
 await fs.mkdir(config.zsme.profileDir, { recursive: true, mode: 0o700 });
 const context = await chromium.launchPersistentContext(config.zsme.profileDir, {
   headless: false,
+  executablePath: config.zsme.executablePath,
   locale: "vi-VN",
   timezoneId: config.schedule.timeZone,
   viewport: { width: 1280, height: 900 }
