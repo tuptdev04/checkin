@@ -1,0 +1,19 @@
+{
+  "name": "zsme-telegram-attendance",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Telegram-confirmed ZSME attendance assistant",
+  "scripts": {
+    "start": "node --env-file=.env src/index.js",
+    "login": "node --env-file=.env scripts/login.js",
+    "telegram:id": "node --env-file=.env scripts/find-telegram-chat.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "playwright": "1.62.0"
+  }
+}

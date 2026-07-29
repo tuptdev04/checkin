@@ -1,0 +1,195 @@
+import { ApprovalStore } from "./approvals.js";
+import { AttendanceScheduler } from "./scheduler.js";
+
+const ACTION_LABELS = {
+  check_in: "check-in",
+  check_out: "check-out"
+};
+
+function statusText(status) {
+  if (status === "checked_in") return "đang làm việc";
+  if (status === "checked_out") return "đang nghỉ làm";
+  return "không xác định";
+}
+
+export class AttendanceBot {
+  constructor({ config, telegram, attendance }) {
+    this.config = config;
+    this.telegram = telegram;
+    this.attendance = attendance;
+    this.approvals = new ApprovalStore({ ttlMs: config.approvalTtlMs });
+    this.offset = 0;
+    this.running = false;
+    this.scheduler = new AttendanceScheduler({
+      config: config.schedule,
+      onDue: (action) => this.sendConfirmation(action, true)
+    });
+  }
+
+  async start() {
+    this.running = true;
+    await this.telegram.call("deleteWebhook", { drop_pending_updates: false });
+    await this.telegram.sendMessage(
+      this.config.telegram.chatId,
+      "🤖 Bot chấm công ZSME đã khởi động.\nDùng /status để kiểm tra trạng thái."
+    );
+    await this.scheduler.start();
+    await this.poll();
+  }
+
+  async stop() {
+    this.running = false;
+    this.scheduler.stop();
+    await this.attendance.close();
+  }
+
+  async poll() {
+    while (this.running) {
+      try {
+        const updates = await this.telegram.getUpdates(this.offset);
+        for (const update of updates) {
+          this.offset = Math.max(this.offset, update.update_id + 1);
+          await this.handleUpdate(update);
+        }
+      } catch (error) {
+        console.error("[telegram]", error);
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+      }
+    }
+  }
+
+  async handleUpdate(update) {
+    if (update.callback_query) {
+      await this.handleCallback(update.callback_query);
+      return;
+    }
+
+    const message = update.message;
+    if (!message || String(message.chat.id) !== String(this.config.telegram.chatId)) {
+      return;
+    }
+
+    const command = message.text?.trim().split(/\s+/, 1)[0].split("@", 1)[0];
+    if (command === "/checkin") {
+      await this.sendConfirmation("check_in", false);
+    } else if (command === "/checkout") {
+      await this.sendConfirmation("check_out", false);
+    } else if (command === "/status") {
+      await this.sendStatus();
+    } else if (command === "/start" || command === "/help") {
+      await this.sendHelp();
+    }
+  }
+
+  async sendHelp() {
+    await this.telegram.sendMessage(
+      this.config.telegram.chatId,
+      [
+        "Các lệnh:",
+        "/status – kiểm tra trạng thái hiện tại",
+        "/checkin – yêu cầu nút xác nhận check-in",
+        "/checkout – yêu cầu nút xác nhận check-out",
+        "",
+        "Bot chỉ thao tác ZSME sau khi bạn bấm xác nhận."
+      ].join("\n")
+    );
+  }
+
+  async sendStatus() {
+    try {
+      const status = await this.attendance.getStatus();
+      await this.telegram.sendMessage(
+        this.config.telegram.chatId,
+        `ZSME hiện ghi nhận bạn ${statusText(status)}.`
+      );
+    } catch (error) {
+      await this.telegram.sendMessage(
+        this.config.telegram.chatId,
+        `⚠️ Không kiểm tra được ZSME: ${error.message}`
+      );
+    }
+  }
+
+  async sendConfirmation(action, scheduled) {
+    const id = this.approvals.create(action);
+    const label = ACTION_LABELS[action];
+    const prefix = scheduled ? "Đến giờ" : "Yêu cầu";
+
+    await this.telegram.sendMessage(
+      this.config.telegram.chatId,
+      `${prefix} ${label}. Bạn có muốn xác nhận thao tác trên ZSME không?`,
+      {
+        inline_keyboard: [
+          [
+            {
+              text: `✅ Xác nhận ${label}`,
+              callback_data: `approve:${id}`
+            },
+            {
+              text: "Bỏ qua",
+              callback_data: `cancel:${id}`
+            }
+          ]
+        ]
+      }
+    );
+  }
+
+  async handleCallback(query) {
+    const chatId = query.message?.chat?.id;
+    if (String(chatId) !== String(this.config.telegram.chatId)) {
+      await this.telegram.answerCallback(query.id, "Không được phép.");
+      return;
+    }
+
+    const [command, id] = (query.data || "").split(":");
+    if (!id || !["approve", "cancel"].includes(command)) {
+      await this.telegram.answerCallback(query.id, "Nút không hợp lệ.");
+      return;
+    }
+
+    if (command === "cancel") {
+      this.approvals.cancel(id);
+      await this.telegram.answerCallback(query.id, "Đã bỏ qua.");
+      await this.telegram.editMessage(
+        chatId,
+        query.message.message_id,
+        "Đã bỏ qua yêu cầu chấm công."
+      );
+      return;
+    }
+
+    const approval = this.approvals.consume(id);
+    if (!approval) {
+      await this.telegram.answerCallback(query.id, "Yêu cầu đã hết hạn.");
+      await this.telegram.editMessage(
+        chatId,
+        query.message.message_id,
+        "Yêu cầu đã hết hạn hoặc đã được sử dụng."
+      );
+      return;
+    }
+
+    const label = ACTION_LABELS[approval.action];
+    await this.telegram.answerCallback(query.id, `Đang ${label}…`);
+    await this.telegram.editMessage(
+      chatId,
+      query.message.message_id,
+      `⏳ Đang thực hiện ${label} trên ZSME…`
+    );
+
+    try {
+      const result = await this.attendance.perform(approval.action);
+      const text = result.changed
+        ? `✅ ${label} thành công. ZSME hiện ghi nhận bạn ${statusText(result.status)}.`
+        : `ℹ️ Không cần thao tác: ZSME đã ở trạng thái ${statusText(result.status)}.`;
+      await this.telegram.editMessage(chatId, query.message.message_id, text);
+    } catch (error) {
+      await this.telegram.editMessage(
+        chatId,
+        query.message.message_id,
+        `❌ ${label} thất bại: ${error.message}`
+      );
+    }
+  }
+}
