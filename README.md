@@ -68,7 +68,9 @@ Các lệnh Telegram:
 - `/help`: xem hướng dẫn.
 
 Bot đồng thời gửi một bàn phím Telegram cố định với ba nút **Check-in**,
-**Check-out** và **Trạng thái**, nên không bắt buộc phải gõ slash command.
+**Check-out** và **Trạng thái**, nên không bắt buộc phải gõ slash command. Hai
+nút chấm công thực hiện ngay sau một lần bấm; bot vẫn đọc trạng thái trước để
+không gửi thao tác trùng.
 
 Lịch mặc định:
 

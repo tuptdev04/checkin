@@ -99,9 +99,9 @@ export class AttendanceBot {
 
     const command = commandFromMessageText(message.text);
     if (command === "check_in") {
-      await this.sendConfirmation("check_in", false);
+      await this.performNow("check_in");
     } else if (command === "check_out") {
-      await this.sendConfirmation("check_out", false);
+      await this.performNow("check_out");
     } else if (command === "status") {
       await this.sendStatus();
     } else if (command === "help") {
@@ -115,13 +115,41 @@ export class AttendanceBot {
       [
         "Các lệnh:",
         "/status – kiểm tra trạng thái hiện tại",
-        "/checkin – yêu cầu nút xác nhận check-in",
-        "/checkout – yêu cầu nút xác nhận check-out",
+        "/checkin – thực hiện check-in",
+        "/checkout – thực hiện check-out",
         "",
-        "Bot chỉ thao tác ZSME sau khi bạn bấm xác nhận."
+        "Nút Check-in/Check-out thực hiện ngay sau một lần bấm.",
+        "Bot luôn kiểm tra trạng thái trước để tránh thao tác lặp."
       ].join("\n"),
       MAIN_KEYBOARD
     );
+  }
+
+  async performNow(action) {
+    const label = ACTION_LABELS[action];
+    const progress = await this.telegram.sendMessage(
+      this.config.telegram.chatId,
+      `⏳ Đang thực hiện ${label} trên ZSME…`,
+      MAIN_KEYBOARD
+    );
+
+    try {
+      const result = await this.attendance.perform(action);
+      const text = result.changed
+        ? `✅ ${label} thành công. ZSME hiện ghi nhận bạn ${statusText(result.status)}.`
+        : `ℹ️ Không cần thao tác: ZSME đã ở trạng thái ${statusText(result.status)}.`;
+      await this.telegram.editMessage(
+        this.config.telegram.chatId,
+        progress.message_id,
+        text
+      );
+    } catch (error) {
+      await this.telegram.editMessage(
+        this.config.telegram.chatId,
+        progress.message_id,
+        `❌ ${label} thất bại: ${error.message}`
+      );
+    }
   }
 
   async sendStatus() {
@@ -146,12 +174,12 @@ export class AttendanceBot {
 
     await this.telegram.sendMessage(
       this.config.telegram.chatId,
-      `${prefix} ${label}. Bạn có muốn xác nhận thao tác trên ZSME không?`,
+      `${prefix} ${label}. Bấm nút bên dưới để thực hiện ngay trên ZSME.`,
       {
         inline_keyboard: [
           [
             {
-              text: `✅ Xác nhận ${label}`,
+              text: `✅ ${label} ngay`,
               callback_data: `approve:${id}`
             },
             {
